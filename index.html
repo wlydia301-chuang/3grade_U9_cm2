@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>面積拼湊與數數互動畫布</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+    
+    <style>
+        /* 支援四個方向的三角形半格 */
+        .shape-half-tl { clip-path: polygon(0 0, 100% 0, 0 100%); }
+        .shape-half-tr { clip-path: polygon(0 0, 100% 0, 100% 100%); }
+        .shape-half-bl { clip-path: polygon(0 0, 0 100%, 100% 100%); }
+        .shape-half-br { clip-path: polygon(100% 100%, 100% 0, 0 100%); }
+        
+        /* 網格基礎底色 */
+        .grid-bg {
+            background-size: 40px 40px;
+            background-image: 
+                linear-gradient(to right, #e5e7eb 1px, transparent 1px),
+                linear-gradient(to bottom, #e5e7eb 1px, transparent 1px);
+        }
+        
+        /* 點擊動畫 */
+        @keyframes pop {
+            0% { transform: scale(0.95); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+        .animate-pop { animation: pop 0.3s ease-out; }
+    </style>
+</head>
+<body class="bg-indigo-50 font-sans min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        const AreaInteractiveTool = () => {
+            const ROWS = 9;
+            const COLS = 12;
+            
+            const [grid, setGrid] = useState([]);
+            const [selectedCell, setSelectedCell] = useState(null);
+            const [countIndex, setCountIndex] = useState(0);
+            const [activeShapeId, setActiveShapeId] = useState(null);
+
+            const initGrid = () => {
+                const newGrid = Array(ROWS).fill().map((_, r) => 
+                    Array(COLS).fill().map((_, c) => ({
+                        r, c, type: 'empty', countedNum: null
+                    }))
+                );
+                setGrid(newGrid);
+                setCountIndex(0);
+                setSelectedCell(null);
+                setActiveShapeId(null);
+                return newGrid;
+            };
+
+            useEffect(() => { initGrid(); }, []);
+
+            // 10 個圖形題庫 (已確保所有半格皆為雙數)
+            const shapes = [
+                {
+                    id: 1, name: '綠色箭頭', icon: '⬅️',
+                    cells: [
+                        {r: -1, c: 0, type: 'half-tl'}, {r: -1, c: 1, type: 'full'},
+                        {r: 0, c: -1, type: 'half-tl'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'},
+                        {r: 1, c: -1, type: 'half-bl'}, {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'full'},
+                        {r: 2, c: 0, type: 'half-bl'}, {r: 2, c: 1, type: 'full'}
+                    ]
+                },
+                {
+                    id: 2, name: '紫色火箭', icon: '🚀',
+                    cells: [
+                        {r: -2, c: 0, type: 'half-tl'}, {r: -2, c: 1, type: 'half-tr'},
+                        {r: -1, c: 0, type: 'full'}, {r: -1, c: 1, type: 'full'},
+                        {r: 0, c: -1, type: 'half-tl'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'}, {r: 0, c: 2, type: 'half-tr'},
+                        {r: 1, c: -1, type: 'full'}, {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'full'}, {r: 1, c: 2, type: 'full'},
+                        {r: 2, c: -1, type: 'half-bl'}, {r: 2, c: 0, type: 'full'}, {r: 2, c: 1, type: 'full'}, {r: 2, c: 2, type: 'half-br'}
+                    ]
+                },
+                {
+                    id: 3, name: '黃色小船', icon: '⛵',
+                    cells: [
+                        {r: -1, c: -1, type: 'half-tr'}, {r: -1, c: 0, type: 'full'},
+                        {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'half-bl'},
+                        {r: 1, c: -1, type: 'half-bl'}, {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'half-br'}
+                    ]
+                },
+                {
+                    id: 4, name: '溫馨房子', icon: '🏠',
+                    cells: [
+                        {r: -1, c: 0, type: 'half-tl'}, {r: -1, c: 1, type: 'half-tr'},
+                        {r: 0, c: -1, type: 'half-tl'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'}, {r: 0, c: 2, type: 'half-tr'},
+                        {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'full'}
+                    ]
+                },
+                {
+                    id: 5, name: '可愛小魚', icon: '🐟',
+                    cells: [
+                        // 修正：重新設計小魚，總共 4 個半格，4 個全格
+                        // 尾巴 (2個半格)
+                        {r: -1, c: -1, type: 'half-br'}, {r: 0, c: -1, type: 'half-tr'},
+                        // 身體 (4個全格)
+                        {r: -1, c: 0, type: 'full'}, {r: -1, c: 1, type: 'full'},
+                        {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'},
+                        // 頭部 (2個半格)
+                        {r: -1, c: 2, type: 'half-bl'}, {r: 0, c: 2, type: 'half-tl'}
+                    ]
+                },
+                {
+                    id: 6, name: '魔法大樹', icon: '🌳',
+                    cells: [
+                        {r: -2, c: 0, type: 'half-tl'}, {r: -2, c: 1, type: 'half-tr'},
+                        {r: -1, c: -1, type: 'half-tl'}, {r: -1, c: 0, type: 'full'}, {r: -1, c: 1, type: 'full'}, {r: -1, c: 2, type: 'half-tr'},
+                        {r: 0, c: -1, type: 'half-bl'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'}, {r: 0, c: 2, type: 'half-br'},
+                        {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'full'}
+                    ]
+                },
+                {
+                    id: 7, name: '閃亮皇冠', icon: '👑',
+                    cells: [
+                        {r: 0, c: -1, type: 'full'}, {r: 0, c: 0, type: 'half-bl'}, {r: 0, c: 1, type: 'half-br'}, {r: 0, c: 2, type: 'full'},
+                        {r: 1, c: -1, type: 'full'}, {r: 1, c: 0, type: 'full'}, {r: 1, c: 1, type: 'full'}, {r: 1, c: 2, type: 'full'}
+                    ]
+                },
+                {
+                    id: 8, name: '飛舞蝴蝶', icon: '🦋',
+                    cells: [
+                        {r: -1, c: -1, type: 'full'}, {r: -1, c: 1, type: 'full'},
+                        {r: 0, c: -2, type: 'half-tl'}, {r: 0, c: -1, type: 'full'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'}, {r: 0, c: 2, type: 'half-tr'},
+                        {r: 1, c: -1, type: 'full'}, {r: 1, c: 1, type: 'full'}
+                    ]
+                },
+                {
+                    id: 9, name: '調皮小狗', icon: '🐕',
+                    cells: [
+                        {r: -1, c: 1, type: 'full'}, {r: -1, c: 2, type: 'half-tr'},
+                        {r: 0, c: -1, type: 'half-tl'}, {r: 0, c: 0, type: 'full'}, {r: 0, c: 1, type: 'full'},
+                        {r: 1, c: -1, type: 'full'}, {r: 1, c: 1, type: 'full'}
+                    ]
+                },
+                {
+                    id: 10, name: '胖胖香菇', icon: '🍄',
+                    cells: [
+                        {r: -2, c: -1, type: 'half-tl'}, {r: -2, c: 0, type: 'full'}, {r: -2, c: 1, type: 'half-tr'},
+                        {r: -1, c: -2, type: 'half-tl'}, {r: -1, c: -1, type: 'full'}, {r: -1, c: 0, type: 'full'}, {r: -1, c: 1, type: 'full'}, {r: -1, c: 2, type: 'half-tr'},
+                        {r: 0, c: 0, type: 'full'}
+                    ]
+                }
+            ];
+
+            const loadShape = (shape) => {
+                const newGrid = initGrid();
+                const centerR = Math.floor(ROWS / 2);
+                const centerC = Math.floor(COLS / 2);
+
+                shape.cells.forEach(cell => {
+                    const targetR = centerR + cell.r;
+                    const targetC = centerC + cell.c;
+                    if (targetR >= 0 && targetR < ROWS && targetC >= 0 && targetC < COLS) {
+                        newGrid[targetR][targetC] = { ...newGrid[targetR][targetC], type: cell.type };
+                    }
+                });
+                setGrid([...newGrid]);
+                setActiveShapeId(shape.id);
+            };
+
+            const handleCellClick = (r, c) => {
+                const currentCell = grid[r][c];
+                const newGrid = [...grid.map(row => [...row])];
+
+                // 處理選取與移動
+                if (selectedCell) {
+                    if (selectedCell.r === r && selectedCell.c === c) {
+                        setSelectedCell(null);
+                        return;
+                    }
+
+                    if (currentCell.type.startsWith('half')) {
+                        // 半格合併成全格
+                        newGrid[r][c] = { ...currentCell, type: 'full', countedNum: null, isPopping: true };
+                        newGrid[selectedCell.r][selectedCell.c] = { ...newGrid[selectedCell.r][selectedCell.c], type: 'empty', countedNum: null };
+                        
+                        setTimeout(() => {
+                            setGrid(g => {
+                                const resetGrid = [...g];
+                                if(resetGrid[r] && resetGrid[r][c]) resetGrid[r][c].isPopping = false;
+                                return resetGrid;
+                            });
+                        }, 300);
+
+                    } else if (currentCell.type === 'empty') {
+                        // 移動半格
+                        newGrid[r][c] = { ...currentCell, type: selectedCell.type, countedNum: null };
+                        newGrid[selectedCell.r][selectedCell.c] = { ...newGrid[selectedCell.r][selectedCell.c], type: 'empty', countedNum: null };
+                    }
+                    setGrid(newGrid);
+                    setSelectedCell(null);
+                    return;
+                }
+
+                // 數數與選取半格
+                if (currentCell.type === 'full') {
+                    if (currentCell.countedNum) {
+                        newGrid[r][c].countedNum = null;
+                    } else {
+                        newGrid[r][c].countedNum = countIndex + 1;
+                        setCountIndex(countIndex + 1);
+                        newGrid[r][c].isPopping = true;
+                    }
+                } else if (currentCell.type.startsWith('half')) {
+                    setSelectedCell({ r, c, type: currentCell.type });
+                }
+
+                setGrid(newGrid);
+            };
+
+            return (
+                <div className="max-w-6xl mx-auto p-4 md:p-6 flex flex-col gap-6">
+                    {/* 標題與提示 */}
+                    <div className="bg-white rounded-2xl shadow-md p-6 text-center border-t-8 border-indigo-400">
+                        <h1 className="text-3xl font-bold text-indigo-800 mb-2">✨ 面積拼拼樂 & 數數練習</h1>
+                        <p className="text-gray-600 text-lg">
+                            👉 <strong>全格</strong>：點擊就能變色數數！<br/>
+                            👉 <strong>半格</strong>：點一下選取它，再點另一個半格，就能<strong>「合體」</strong>成 1 平方公分喔！
+                        </p>
+                    </div>
+
+                    {/* 主要畫布 */}
+                    <div className="bg-white p-6 rounded-2xl shadow-lg flex justify-center overflow-x-auto relative">
+                        <div 
+                            className="grid border-2 border-gray-300 grid-bg"
+                            style={{ 
+                                gridTemplateColumns: `repeat(${COLS}, 40px)`,
+                                gridTemplateRows: `repeat(${ROWS}, 40px)`
+                            }}
+                        >
+                            {grid.flat().map((cell, idx) => {
+                                const isSelected = selectedCell && selectedCell.r === cell.r && selectedCell.c === cell.c;
+                                
+                                let bgColor = 'bg-blue-300';
+                                if (cell.countedNum) bgColor = 'bg-green-400';
+                                if (isSelected) bgColor = 'bg-yellow-400 animate-pulse';
+
+                                let shapeClass = '';
+                                if (cell.type === 'half-tl') shapeClass = 'shape-half-tl';
+                                if (cell.type === 'half-tr') shapeClass = 'shape-half-tr';
+                                if (cell.type === 'half-bl') shapeClass = 'shape-half-bl';
+                                if (cell.type === 'half-br') shapeClass = 'shape-half-br';
+                                
+                                return (
+                                    <div 
+                                        key={idx}
+                                        onClick={() => handleCellClick(cell.r, cell.c)}
+                                        className={`
+                                            w-[40px] h-[40px] border border-gray-300/50 cursor-pointer flex items-center justify-center
+                                            transition-all duration-200 select-none
+                                            ${cell.isPopping ? 'animate-pop' : ''}
+                                            ${cell.type !== 'empty' ? 'hover:brightness-110' : ''}
+                                        `}
+                                    >
+                                        {cell.type !== 'empty' && (
+                                            <div className={`w-full h-full ${bgColor} ${shapeClass} flex items-center justify-center shadow-sm`}>
+                                                {cell.countedNum && (
+                                                    <span className="text-white font-bold text-lg drop-shadow-md">
+                                                        {cell.countedNum}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* 下方：10個圖形選擇 */}
+                    <div className="bg-indigo-100 rounded-2xl p-6 shadow-inner">
+                        <div className="flex flex-col lg:flex-row gap-6 items-center justify-between">
+                            
+                            {/* 圖形按鈕區 */}
+                            <div className="flex-1">
+                                <div className="text-indigo-800 font-bold mb-3 text-lg text-center lg:text-left">👇 請選擇挑戰圖形：</div>
+                                <div className="flex gap-2 lg:gap-3 flex-wrap justify-center lg:justify-start">
+                                    {shapes.map(shape => (
+                                        <button
+                                            key={shape.id}
+                                            onClick={() => loadShape(shape)}
+                                            className={`
+                                                px-3 py-2 md:px-4 md:py-2 bg-white border-2 rounded-xl shadow-sm font-bold transition-transform hover:-translate-y-1
+                                                ${activeShapeId === shape.id ? 'border-orange-400 text-orange-600 bg-orange-50' : 'border-indigo-200 text-indigo-700 hover:bg-indigo-50'}
+                                            `}
+                                        >
+                                            <span className="text-xl mr-1">{shape.icon}</span> 
+                                            <span className="text-sm md:text-base">{shape.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* 計分與重置區 */}
+                            <div className="flex items-center gap-4 shrink-0 bg-white p-4 rounded-xl shadow-sm border border-gray-200">
+                                <div className="flex flex-col items-center">
+                                    <span className="text-gray-500 font-bold text-sm">目前面積</span>
+                                    <div>
+                                        <span className="text-3xl text-orange-500 font-black">{countIndex}</span>
+                                        <span className="text-gray-500 ml-1 font-bold">cm²</span>
+                                    </div>
+                                </div>
+                                <div className="w-px h-12 bg-gray-200 mx-2"></div>
+                                <button 
+                                    onClick={initGrid}
+                                    className="px-4 py-3 bg-gray-400 hover:bg-gray-500 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center gap-2"
+                                >
+                                    🧹 清除
+                                </button>
+                            </div>
+                            
+                        </div>
+                    </div>
+
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<AreaInteractiveTool />);
+    </script>
+</body>
+</html>
